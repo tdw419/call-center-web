@@ -305,9 +305,20 @@ describe("call_center_web roulette state machine & safety invariants", () => {
   });
 
   it("persists a stable device token in storage", () => {
-    window.localStorage.clear();
-    const t1 = getOrCreateDeviceToken(window.localStorage);
-    const t2 = getOrCreateDeviceToken(window.localStorage);
+    // jsdom in vitest may not enable window.localStorage (needs a URL origin);
+    // use an in-memory Storage stub matching the Web Storage interface.
+    const mem = new Map<string, string>();
+    const storage: Storage = {
+      get length() { return mem.size; },
+      clear: () => mem.clear(),
+      getItem: (k: string) => mem.get(k) ?? null,
+      key: (i: number) => Array.from(mem.keys())[i] ?? null,
+      removeItem: (k: string) => void mem.delete(k),
+      setItem: (k: string, v: string) => void mem.set(k, v),
+    };
+    storage.clear();
+    const t1 = getOrCreateDeviceToken(storage);
+    const t2 = getOrCreateDeviceToken(storage);
     expect(t1).toBe(t2);
     expect(t1.startsWith("web-")).toBe(true);
     expect(t1.length).toBeGreaterThanOrEqual(32);
