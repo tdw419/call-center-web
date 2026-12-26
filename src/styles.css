@@ -1,0 +1,367 @@
+:root {
+  --bg: #0b0f19;
+  --panel: #121826;
+  --border: #243047;
+  --text: #e6edf7;
+  --muted: #93a4be;
+  --primary: #38bdf8;
+  --accent: #34d399;
+  --warn: #fbbf24;
+  --danger: #f87171;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--text);
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.gate-shell {
+  min-height: 100dvh;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+}
+
+.gate-card {
+  width: 100%;
+  max-width: 520px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 24px;
+}
+
+.gate-card h1 {
+  margin: 0 0 12px;
+  font-size: 1.35rem;
+}
+
+.gate-copy {
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.gate-list {
+  padding-left: 18px;
+  color: var(--muted);
+  line-height: 1.55;
+  margin-bottom: 20px;
+}
+
+.gate-declined {
+  color: var(--warn);
+  font-size: 0.9rem;
+  margin-bottom: 16px;
+}
+
+/* Blueprint §6: strictly symmetrical consent buttons (identical size & visual weight) */
+.symmetric-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.sym-btn {
+  padding: 12px 16px;
+  font-size: 0.95rem;
+  font-weight: 600;
+  border-radius: 8px;
+  border: 1px solid var(--primary);
+  background: #172338;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.sym-btn:hover {
+  background: #1f314d;
+}
+
+.app-shell {
+  min-height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  padding: env(safe-area-inset-top, 12px) 16px env(safe-area-inset-bottom, 16px);
+  gap: 12px;
+}
+
+.top-bar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 1.05rem;
+}
+
+.top-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.pill {
+  font-size: 0.75rem;
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.pill-connected {
+  color: var(--accent);
+  border-color: var(--accent);
+}
+
+.pill-blocked,
+.pill-rate_limited,
+.pill-error {
+  color: var(--danger);
+  border-color: var(--danger);
+}
+
+.pill-review_hold,
+.pill-checking_gate,
+.pill-searching {
+  color: var(--warn);
+  border-color: var(--warn);
+}
+
+.privacy-banner {
+  background: #162033;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 14px;
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.main-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(260px, 0.9fr);
+  gap: 14px;
+}
+
+@media (max-width: 820px) {
+  .main-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+.stage-panel,
+.chat-panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.video-stage {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 10;
+  min-height: 240px;
+  background: #060911;
+  border-radius: 10px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+
+.remote-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: filter 0.25s ease;
+}
+
+.video-stage.blurred .remote-video {
+  filter: blur(24px);
+}
+
+.blur-shield {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  background: rgba(8, 12, 22, 0.68);
+  backdrop-filter: blur(12px);
+  padding: 16px;
+  text-align: center;
+}
+
+.blur-shield-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: 380px;
+}
+
+.blur-title {
+  font-weight: 700;
+  color: var(--warn);
+}
+
+.blur-sub {
+  font-size: 0.88rem;
+  color: var(--muted);
+}
+
+.local-pip {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  width: 128px;
+  aspect-ratio: 4 / 3;
+  border-radius: 8px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: #0e1422;
+}
+
+.local-video {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transform: scaleX(-1);
+}
+
+.pip-label {
+  position: absolute;
+  left: 6px;
+  bottom: 4px;
+  font-size: 0.7rem;
+  background: rgba(0, 0, 0, 0.6);
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+
+.hint-warn {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--warn);
+}
+
+.controls-bar,
+.action-row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.field {
+  flex: 1;
+  min-width: 130px;
+  padding: 9px 11px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: #0b101b;
+  color: var(--text);
+  font-size: 0.92rem;
+}
+
+button {
+  border-radius: 8px;
+  padding: 9px 14px;
+  font-weight: 600;
+  font-size: 0.9rem;
+  cursor: pointer;
+  border: 1px solid var(--border);
+  background: #1b2538;
+  color: var(--text);
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--primary);
+  color: #04131c;
+  border-color: var(--primary);
+}
+
+.btn-secondary {
+  background: #23324a;
+}
+
+.btn-accent {
+  background: var(--accent);
+  color: #031c13;
+  border-color: var(--accent);
+}
+
+.btn-danger {
+  background: #3d1820;
+  border-color: var(--danger);
+  color: #fecaca;
+}
+
+.btn-ghost {
+  background: transparent;
+}
+
+.chat-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-weight: 600;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+}
+
+.meta-small {
+  font-size: 0.78rem;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.chat-log {
+  flex: 1;
+  min-height: 180px;
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.9rem;
+}
+
+.chat-empty {
+  color: var(--muted);
+  margin: 0;
+}
+
+.msg {
+  line-height: 1.4;
+}
+
+.msg-system {
+  color: var(--muted);
+  font-style: italic;
+}
+
+.chat-form {
+  display: flex;
+  gap: 8px;
+}

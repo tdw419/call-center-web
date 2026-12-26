@@ -1,0 +1,18 @@
+{
+  "name": "Roulette — Moderated 1:1 Video Chat",
+  "short_name": "Roulette",
+  "description": "SFU-routed, join-gate moderated 1:1 random video chat PWA for iOS, Android, and desktop.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0f19",
+  "theme_color": "#0b0f19",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
