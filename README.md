@@ -1,26 +1,20 @@
-# call_center_web — Cross-Platform Web-First PWA
+# call-center-web — Cross-Platform Web-First PWA
 
-Web-first React + TypeScript + `livekit-client` Progressive Web App (iOS Safari,
-Android Chrome, desktop browsers) built against the `call_center` SFU backend.
+Web-first **React + TypeScript + `livekit-client`** Progressive Web App (iOS Safari, Android Chrome, and Desktop browsers) for the [tdw419/call-center](https://github.com/tdw419/call-center) SFU backend.
 
-## Architecture
+## Modes & Capabilities
 
-- **SFU-only media (`livekit-client`)**: Never exposes peer IP addresses directly.
-- **T=0s Join Gate & Blur Shield**: Captures an initial PNG snapshot from the local
-  camera (with dev fallback when no webcam is attached), posts to
-  `POST /v1/sessions/{id}/join-gate`, and keeps remote video behind a blur overlay
-  until the server confirms `join_gate_status === "passed"` and `peer_blurred === false`.
-- **Symmetrical 18+ Onboarding & Consent (Blueprint §6)**: Identical-size,
-  identical-weight accept/decline buttons with one-click consent withdrawal.
-- **Mobile-first PWA**: `manifest.webmanifest`, network-first app-shell service
-  worker (`public/sw.js`, never caches `/v1/*`), and `playsInline` + `muted`
-  video attributes for iOS Safari WebRTC.
+- **Random Roulette:** One-tap `Spin` / `Next` with T=0s camera snapshot join gate, frosted peer blur shield (`peer_blurred`), mutual video opt-in, and LiveKit DataChannel chat.
+- **Ranked Debate Arena:** 1:1 structured debates with skill levels (Novice → Grandmaster), points & upset bonuses, Round 1–3 argument composer, AI Judge verdicts with coaching feedback, leaderboard, and winner-only **Challenge Next Level**.
+- **Chaperoned Matchmaking:** Enter a human-curated lobby (with visible `Chaperone Present` disclosure) or operate the **Matchmaker / Chaperone Desk** to pair waiting candidates, join rooms visibly (`hidden=False`), send reminders, intervene, or end meetings.
+- **SMS / WhatsApp-Style Messages:** Persistent direct and chaperoned conversations over live WebSocket (`/v1/messaging/ws`) with typing indicators, ✓ / ✓✓ read receipts, and chaperone notice/redaction rendering.
+- **Compliance & Mobile Readiness:** Symmetrical 18+ onboarding gate with one-click consent withdrawal, PWA manifest + network-first service worker (`public/sw.js`, never caches `/v1/*`), and `playsInline` + `muted` iOS Safari WebRTC video attributes.
 
 ## Development
 
 ```bash
-# 1. Start the call_center backend on :8000
-# 2. Run the PWA dev server (proxies /v1 -> http://127.0.0.1:8000)
+# 1. Start the call-center backend on http://127.0.0.1:8000
+# 2. Run the PWA dev server (proxies HTTP + WebSocket /v1 -> :8000)
 npm install
 npm run dev
 ```
