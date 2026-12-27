@@ -87,6 +87,129 @@ export interface NextMatchResponse {
   peer_blurred: boolean;
 }
 
+export interface DebateProfile {
+  user_id: string;
+  points: number;
+  level: number;
+  level_name: string;
+  next_level_points: number | null;
+  wins: number;
+  losses: number;
+  draws: number;
+  win_streak: number;
+  best_streak: number;
+  challenge_up_active: boolean;
+  last_opponent_points: number | null;
+}
+
+export interface DebateLeaderboardEntry {
+  rank: number;
+  user_id: string;
+  display_name: string;
+  points: number;
+  level: number;
+  level_name: string;
+  wins: number;
+  losses: number;
+  draws: number;
+  win_streak: number;
+  best_streak: number;
+}
+
+export interface DebateEnqueueResponse {
+  session_id: string;
+  session_token: string;
+  state: SessionState;
+  initial_mode: "chat" | "audio" | "video";
+  join_gate_mode: JoinGateMode;
+  join_gate_status: JoinGateStatus;
+  peer_blurred: boolean;
+  challenge_up: boolean;
+  topics: string[];
+  profile: DebateProfile;
+}
+
+export interface DebateArgument {
+  id: string;
+  side: "pro" | "con";
+  round_number: number;
+  body: string;
+  created_at: string;
+}
+
+export interface DebateMatchInfo {
+  match_id: string;
+  room_name: string;
+  status: "active" | "judging" | "completed" | "abandoned";
+  topic: string;
+  motion: string;
+  max_rounds: number;
+  your_side: "pro" | "con";
+  pro_session_id: string;
+  con_session_id: string;
+  your_starting_points: number;
+  your_starting_level: number;
+  opponent_display_name: string;
+  opponent_starting_points: number;
+  opponent_starting_level: number;
+  opponent_starting_level_name: string;
+  winner_side: "pro" | "con" | "draw" | null;
+  you_won: boolean;
+  resolution_type: "concession" | "ai_judge" | "draw" | null;
+  pro_score: number | null;
+  con_score: number | null;
+  pro_points_delta: number;
+  con_points_delta: number;
+  your_points_delta: number;
+  judge_provider: string | null;
+  judge_feedback: {
+    rubric?: Record<string, Record<string, number>>;
+    feedback_pro?: string;
+    feedback_con?: string;
+    reasoning?: string;
+  };
+  challenge_next_level_unlocked: boolean;
+  arguments: DebateArgument[];
+}
+
+export interface DebateSettlement {
+  match_id: string;
+  status: "completed";
+  winner_side: "pro" | "con" | "draw";
+  winner_user_id: string | null;
+  resolution_type: "concession" | "ai_judge" | "draw";
+  pro_score: number | null;
+  con_score: number | null;
+  pro_points_delta: number;
+  con_points_delta: number;
+  pro_points: number;
+  con_points: number;
+  pro_level: number;
+  pro_level_name: string;
+  con_level: number;
+  con_level_name: string;
+  challenge_next_level_unlocked: boolean;
+  judge_provider: string | null;
+  judge_feedback: {
+    rubric?: Record<string, Record<string, number>>;
+    feedback_pro?: string;
+    feedback_con?: string;
+    reasoning?: string;
+  };
+}
+
+export interface ChallengeNextResponse {
+  new_session_id: string;
+  session_token: string;
+  state: SessionState;
+  join_gate_mode: JoinGateMode;
+  join_gate_status: JoinGateStatus;
+  peer_blurred: boolean;
+  challenge_up: boolean;
+  topics: string[];
+  profile: DebateProfile;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: string;
@@ -300,5 +423,128 @@ export class CallCenterClient {
       },
       [200]
     );
+  }
+
+  // ---------- Ranked 1:1 Debate Arena & Ladder ----------
+
+  async getDebateProfile(accessToken: string): Promise<DebateProfile> {
+    const { data } = await this.request<DebateProfile>("/v1/debate/profile", {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    return data;
+  }
+
+  async getDebateLeaderboard(limit = 20): Promise<DebateLeaderboardEntry[]> {
+    const { data } = await this.request<{ leaderboard: DebateLeaderboardEntry[] }>(
+      `/v1/debate/leaderboard?limit=${limit}`
+    );
+    return data.leaderboard;
+  }
+
+  async enqueueDebate(
+    accessToken: string,
+    params: { topics?: string[]; motion?: string; challengeHigher?: boolean } = {}
+  ): Promise<DebateEnqueueResponse> {
+    const { data } = await this.request<DebateEnqueueResponse>(
+      "/v1/debate/enqueue",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          topics: params.topics ?? ["technology"],
+          motion: params.motion || null,
+          challenge_higher: params.challengeHigher ?? false,
+        }),
+      }
+    );
+    return data;
+  }
+
+  async getDebateMatchBySession(
+    sessionToken: string,
+    sessionId: string
+  ): Promise<DebateMatchInfo> {
+    const { data } = await this.request<DebateMatchInfo>(
+      `/v1/debate/matches/by-session/${sessionId}`,
+      {
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      }
+    );
+    return data;
+  }
+
+  async submitDebateArgument(
+    sessionToken: string,
+    matchId: string,
+    roundNumber: number,
+    body: string
+  ): Promise<{ argument_id: string; side: "pro" | "con"; round_number: number; body: string }> {
+    const { data } = await this.request<{
+      argument_id: string;
+      side: "pro" | "con";
+      round_number: number;
+      body: string;
+    }>(`/v1/debate/matches/${matchId}/arguments`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${sessionToken}`,
+      },
+      body: JSON.stringify({ round_number: roundNumber, body }),
+    });
+    return data;
+  }
+
+  async concedeDebate(
+    sessionToken: string,
+    matchId: string
+  ): Promise<DebateSettlement> {
+    const { data } = await this.request<DebateSettlement>(
+      `/v1/debate/matches/${matchId}/concede`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      }
+    );
+    return data;
+  }
+
+  async judgeDebate(
+    sessionToken: string,
+    matchId: string
+  ): Promise<DebateSettlement> {
+    const { data } = await this.request<DebateSettlement>(
+      `/v1/debate/matches/${matchId}/judge`,
+      {
+        method: "POST",
+        headers: { Authorization: `Bearer ${sessionToken}` },
+      }
+    );
+    return data;
+  }
+
+  async challengeNextLevel(
+    sessionToken: string,
+    matchId: string,
+    params: { topics?: string[]; motion?: string } = {}
+  ): Promise<ChallengeNextResponse> {
+    const { data } = await this.request<ChallengeNextResponse>(
+      `/v1/debate/matches/${matchId}/challenge-next`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${sessionToken}`,
+        },
+        body: JSON.stringify({
+          topics: params.topics ?? null,
+          motion: params.motion || null,
+        }),
+      }
+    );
+    return data;
   }
 }

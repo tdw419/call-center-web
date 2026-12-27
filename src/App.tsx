@@ -2,6 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { RemoteTrack } from "livekit-client";
 import {
   CallCenterClient,
+  DebateLeaderboardEntry,
+  DebateMatchInfo,
+  DebateProfile,
   getOrCreateDeviceToken,
 } from "./api/client";
 import { ChatMessage, LiveKitRoomSession } from "./media/livekitRoom";
@@ -11,11 +14,14 @@ import {
   INITIAL_ROULETTE_STATE,
   isRemoteVideoUnblurred,
   RouletteSnapshotState,
+  runChallengeNextFlow,
+  runDebateSpinFlow,
   runNextFlow,
   runSpinFlow,
 } from "./state/rouletteMachine";
 
 const AGE_CONSENT_KEY = "cc_age18_consent_v1";
+const DEBATE_TOPICS = ["technology", "philosophy", "economics", "science", "society", "education"];
 
 export function App() {
   const apiBase = import.meta.env.VITE_API_BASE_URL ?? "";
@@ -43,6 +49,18 @@ export function App() {
   const [state, setState] = useState<RouletteSnapshotState>(INITIAL_ROULETTE_STATE);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState<string>("");
+
+  // Ranked Debate Arena state
+  const [appMode, setAppMode] = useState<"roulette" | "debate">("roulette");
+  const [debateTopic, setDebateTopic] = useState<string>("technology");
+  const [customMotion, setCustomMotion] = useState<string>("");
+  const [debateProfile, setDebateProfile] = useState<DebateProfile | null>(null);
+  const [debateMatch, setDebateMatch] = useState<DebateMatchInfo | null>(null);
+  const [debateRound, setDebateRound] = useState<number>(1);
+  const [argumentDraft, setArgumentDraft] = useState<string>("");
+  const [showLeaderboard, setShowLeaderboard] = useState<boolean>(false);
+  const [leaderboard, setLeaderboard] = useState<DebateLeaderboardEntry[]>([]);
+  const [debateBusy, setDebateBusy] = useState<boolean>(false);
 
   const patchState = useCallback((patch: Partial<RouletteSnapshotState>) => {
     setState((prev) => ({ ...prev, ...patch }));
@@ -270,6 +288,7 @@ export function App() {
   const handleStop = useCallback(async () => {
     abortRef.current?.abort();
     await roomRef.current.disconnect();
+    setDebateMatch(null);
     patchState({
       phase: "idle",
       roomName: null,
@@ -279,6 +298,248 @@ export function App() {
       statusMessage: "Stopped. Click Spin when ready.",
     });
   }, [patchState]);
+
+  const refreshLeaderboard = useCallback(async () => {
+    try {
+      const rows = await client.getDebateLeaderboard(15);
+      setLeaderboard(rows);
+    } catch {
+      // Non-fatal leaderboard fetch
+    }
+  }, [client]);
+
+  const handleEnterDebate = useCallback(
+    async (challengeHigher = false) => {
+      abortRef.current?.abort();
+      const controller = new AbortController();
+      abortRef.current = controller;
+      await roomRef.current.disconnect();
+      setMessages([]);
+      setDebateMatch(null);
+      setDebateRound(1);
+
+      try {
+        const res = await runDebateSpinFlow({
+          client,
+          deviceToken: getOrCreateDeviceToken(),
+          displayName: displayName.trim() || "Guest",
+          topics: [debateTopic],
+          motion: customMotion.trim() || undefined,
+          challengeHigher,
+          captureFrameB64,
+          onProgress: patchState,
+          existingAccessToken: state.accessToken,
+          existingUserId: state.userId,
+          devAdminKey: devAdminKey || undefined,
+          signal: controller.signal,
+        });
+
+        if (res.debateProfile) setDebateProfile(res.debateProfile);
+        if (res.debateMatch) setDebateMatch(res.debateMatch);
+
+        if (res.outcome === "connected" && res.livekit) {
+          appendSystemMsg(
+            res.debateMatch
+              ? `Debate matched (${res.debateMatch.your_side.toUpperCase()}) vs ${res.debateMatch.opponent_display_name} (Lvl ${res.debateMatch.opponent_starting_level})`
+              : `Joined debate room ${res.livekit.room_name}`
+          );
+          await attachLiveKit(
+            res.livekit.livekit_url,
+            res.livekit.token,
+            res.livekit.video_escalated && !res.livekit.peer_blurred
+          );
+        }
+      } catch (err) {
+        const classified = classifyApiError(err);
+        patchState({
+          phase: classified.phase,
+          peerBlurred: true,
+          statusMessage: classified.message,
+        });
+      }
+    },
+    [
+      appendSystemMsg,
+      attachLiveKit,
+      captureFrameB64,
+      client,
+      customMotion,
+      debateTopic,
+      devAdminKey,
+      displayName,
+      patchState,
+      state.accessToken,
+      state.userId,
+    ]
+  );
+
+  const handleSubmitArgument = useCallback(
+    async (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!debateMatch || !state.sessionToken || !state.sessionId || !argumentDraft.trim()) {
+        return;
+      }
+      setDebateBusy(true);
+      try {
+        await client.submitDebateArgument(
+          state.sessionToken,
+          debateMatch.match_id,
+          debateRound,
+          argumentDraft.trim()
+        );
+        setArgumentDraft("");
+        const updated = await client.getDebateMatchBySession(
+          state.sessionToken,
+          state.sessionId
+        );
+        setDebateMatch(updated);
+        if (debateRound < updated.max_rounds) {
+          setDebateRound((r) => Math.min(updated.max_rounds, r + 1));
+        }
+        appendSystemMsg(`Submitted Round ${debateRound} argument.`);
+      } catch (err) {
+        patchState({ statusMessage: classifyApiError(err).message });
+      } finally {
+        setDebateBusy(false);
+      }
+    },
+    [
+      appendSystemMsg,
+      argumentDraft,
+      client,
+      debateMatch,
+      debateRound,
+      patchState,
+      state.sessionId,
+      state.sessionToken,
+    ]
+  );
+
+  const handleJudgeDebate = useCallback(async () => {
+    if (!debateMatch || !state.sessionToken || !state.sessionId) return;
+    setDebateBusy(true);
+    try {
+      await client.judgeDebate(state.sessionToken, debateMatch.match_id);
+      const updated = await client.getDebateMatchBySession(
+        state.sessionToken,
+        state.sessionId
+      );
+      setDebateMatch(updated);
+      if (state.accessToken) {
+        setDebateProfile(await client.getDebateProfile(state.accessToken));
+      }
+      void refreshLeaderboard();
+    } catch (err) {
+      patchState({ statusMessage: classifyApiError(err).message });
+    } finally {
+      setDebateBusy(false);
+    }
+  }, [
+    client,
+    debateMatch,
+    patchState,
+    refreshLeaderboard,
+    state.accessToken,
+    state.sessionId,
+    state.sessionToken,
+  ]);
+
+  const handleConcedeDebate = useCallback(async () => {
+    if (!debateMatch || !state.sessionToken || !state.sessionId) return;
+    setDebateBusy(true);
+    try {
+      await client.concedeDebate(state.sessionToken, debateMatch.match_id);
+      const updated = await client.getDebateMatchBySession(
+        state.sessionToken,
+        state.sessionId
+      );
+      setDebateMatch(updated);
+      if (state.accessToken) {
+        setDebateProfile(await client.getDebateProfile(state.accessToken));
+      }
+      void refreshLeaderboard();
+    } catch (err) {
+      patchState({ statusMessage: classifyApiError(err).message });
+    } finally {
+      setDebateBusy(false);
+    }
+  }, [
+    client,
+    debateMatch,
+    patchState,
+    refreshLeaderboard,
+    state.accessToken,
+    state.sessionId,
+    state.sessionToken,
+  ]);
+
+  const handleChallengeNext = useCallback(async () => {
+    if (
+      !debateMatch ||
+      !state.sessionToken ||
+      !state.accessToken ||
+      !state.userId
+    ) {
+      return;
+    }
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    await roomRef.current.disconnect();
+    setMessages([]);
+    setDebateMatch(null);
+    setDebateRound(1);
+
+    try {
+      const res = await runChallengeNextFlow({
+        client,
+        accessToken: state.accessToken,
+        userId: state.userId,
+        sessionToken: state.sessionToken,
+        matchId: debateMatch.match_id,
+        topics: [debateTopic],
+        motion: customMotion.trim() || undefined,
+        captureFrameB64,
+        onProgress: patchState,
+        devAdminKey: devAdminKey || undefined,
+        signal: controller.signal,
+      });
+      if (res.debateProfile) setDebateProfile(res.debateProfile);
+      if (res.debateMatch) setDebateMatch(res.debateMatch);
+      if (res.outcome === "connected" && res.livekit) {
+        appendSystemMsg(
+          res.debateMatch
+            ? `Level-Up Challenge matched vs ${res.debateMatch.opponent_display_name} (Lvl ${res.debateMatch.opponent_starting_level} · ${res.debateMatch.opponent_starting_points} pts)`
+            : `Joined debate room ${res.livekit.room_name}`
+        );
+        await attachLiveKit(
+          res.livekit.livekit_url,
+          res.livekit.token,
+          res.livekit.video_escalated && !res.livekit.peer_blurred
+        );
+      }
+    } catch (err) {
+      const classified = classifyApiError(err);
+      patchState({
+        phase: classified.phase,
+        peerBlurred: true,
+        statusMessage: classified.message,
+      });
+    }
+  }, [
+    appendSystemMsg,
+    attachLiveKit,
+    captureFrameB64,
+    client,
+    customMotion,
+    debateMatch,
+    debateTopic,
+    devAdminKey,
+    patchState,
+    state.accessToken,
+    state.sessionToken,
+    state.userId,
+  ]);
 
   const handleEscalateVideo = useCallback(async () => {
     if (!state.sessionId || !state.sessionToken) return;
@@ -416,10 +677,45 @@ export function App() {
     <div className="app-shell">
       <header className="top-bar">
         <div className="brand">
-          <strong>Roulette</strong>
+          <strong>{appMode === "debate" ? "Debate Arena" : "Roulette"}</strong>
           <span className={`pill pill-${state.phase}`}>{state.phase}</span>
+          <div className="mode-switch" role="tablist" aria-label="App mode">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={appMode === "roulette"}
+              className={appMode === "roulette" ? "tab-btn active" : "tab-btn"}
+              onClick={() => setAppMode("roulette")}
+            >
+              Random Roulette
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={appMode === "debate"}
+              className={appMode === "debate" ? "tab-btn active" : "tab-btn"}
+              onClick={() => {
+                setAppMode("debate");
+                void refreshLeaderboard();
+              }}
+            >
+              Debate Arena
+            </button>
+          </div>
         </div>
         <div className="top-actions">
+          {appMode === "debate" && (
+            <button
+              type="button"
+              className="btn-ghost"
+              onClick={() => {
+                setShowLeaderboard((v) => !v);
+                void refreshLeaderboard();
+              }}
+            >
+              Leaderboard
+            </button>
+          )}
           <button
             type="button"
             className="btn-ghost"
@@ -436,6 +732,53 @@ export function App() {
           </button>
         </div>
       </header>
+
+      {appMode === "debate" && (
+        <section className="ladder-bar" aria-label="Debate ladder status">
+          <div className="ladder-stats">
+            <strong>
+              Level {debateProfile?.level ?? 1} · {debateProfile?.level_name ?? "Novice"}
+            </strong>
+            <span>{debateProfile?.points ?? 0} pts</span>
+            <span>
+              {debateProfile
+                ? `${debateProfile.wins}W–${debateProfile.losses}L–${debateProfile.draws}D`
+                : "0W–0L–0D"}
+            </span>
+            {debateProfile?.next_level_points != null && (
+              <span className="meta-small">
+                Next level at {debateProfile.next_level_points} pts
+              </span>
+            )}
+          </div>
+          {debateProfile?.challenge_up_active && (
+            <span className="pill pill-connected">Challenge Next Level Unlocked!</span>
+          )}
+        </section>
+      )}
+
+      {appMode === "debate" && showLeaderboard && (
+        <aside className="leaderboard-panel" aria-label="Debate leaderboard">
+          <strong>Top Debaters</strong>
+          {leaderboard.length === 0 ? (
+            <p className="meta-small">No ranked debates completed yet.</p>
+          ) : (
+            <ol className="leaderboard-list">
+              {leaderboard.map((row) => (
+                <li key={row.user_id}>
+                  <span>
+                    #{row.rank} <strong>{row.display_name}</strong> (Lvl {row.level}{" "}
+                    {row.level_name})
+                  </span>
+                  <span>
+                    {row.points} pts · {row.wins}W-{row.losses}L
+                  </span>
+                </li>
+              ))}
+            </ol>
+          )}
+        </aside>
+      )}
 
       {showPrivacy && (
         <aside className="privacy-banner" aria-label="Privacy and safety policy">
@@ -501,32 +844,80 @@ export function App() {
               placeholder="Display name"
               maxLength={64}
             />
-            <input
-              aria-label="Topics"
-              className="field"
-              value={topicsInput}
-              onChange={(e) => setTopicsInput(e.target.value)}
-              placeholder="Topics (e.g. music,tech)"
-            />
+            {appMode === "roulette" ? (
+              <input
+                aria-label="Topics"
+                className="field"
+                value={topicsInput}
+                onChange={(e) => setTopicsInput(e.target.value)}
+                placeholder="Topics (e.g. music,tech)"
+              />
+            ) : (
+              <>
+                <select
+                  aria-label="Debate topic"
+                  className="field"
+                  value={debateTopic}
+                  onChange={(e) => setDebateTopic(e.target.value)}
+                >
+                  {DEBATE_TOPICS.map((t) => (
+                    <option key={t} value={t}>
+                      Topic: {t}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  aria-label="Custom motion"
+                  className="field"
+                  value={customMotion}
+                  onChange={(e) => setCustomMotion(e.target.value)}
+                  placeholder="Optional custom motion..."
+                  maxLength={240}
+                />
+              </>
+            )}
           </div>
 
           <div className="action-row">
-            <button
-              type="button"
-              className="btn-primary"
-              disabled={busy}
-              onClick={() => void handleSpin()}
-            >
-              {busy ? "Spinning..." : "Spin"}
-            </button>
-            <button
-              type="button"
-              className="btn-secondary"
-              disabled={busy || !state.sessionId}
-              onClick={() => void handleNext()}
-            >
-              Next
-            </button>
+            {appMode === "roulette" ? (
+              <>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={busy}
+                  onClick={() => void handleSpin()}
+                >
+                  {busy ? "Spinning..." : "Spin"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-secondary"
+                  disabled={busy || !state.sessionId}
+                  onClick={() => void handleNext()}
+                >
+                  Next
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  disabled={busy}
+                  onClick={() => void handleEnterDebate(false)}
+                >
+                  {busy ? "Matching..." : "Enter Debate"}
+                </button>
+                <button
+                  type="button"
+                  className="btn-accent"
+                  disabled={busy}
+                  onClick={() => void handleEnterDebate(true)}
+                >
+                  Challenge Higher Opponent
+                </button>
+              </>
+            )}
             <button
               type="button"
               className="btn-accent"
@@ -560,54 +951,186 @@ export function App() {
           </div>
         </section>
 
-        <section className="chat-panel" aria-label="Session chat">
-          <div className="chat-header">
-            <span>Chat</span>
-            <span className="meta-small">
-              Gate: {state.joinGateStatus} · {unblurred ? "Unblurred" : "Blurred"}
-            </span>
-          </div>
-          <div className="chat-log">
-            {messages.length === 0 ? (
-              <p className="chat-empty">
-                {state.statusMessage}
+        <section className="chat-panel" aria-label={appMode === "debate" ? "Debate podium" : "Session chat"}>
+          {appMode === "debate" && debateMatch ? (
+            <div className="debate-card">
+              <div className="chat-header">
+                <span>
+                  Side:{" "}
+                  <strong className={`side-badge side-${debateMatch.your_side}`}>
+                    {debateMatch.your_side.toUpperCase()}
+                  </strong>
+                </span>
+                <span className="meta-small">
+                  vs {debateMatch.opponent_display_name} (Lvl{" "}
+                  {debateMatch.opponent_starting_level} ·{" "}
+                  {debateMatch.opponent_starting_points} pts)
+                </span>
+              </div>
+              <p className="motion-text">
+                <strong>Motion:</strong> {debateMatch.motion}
               </p>
-            ) : (
-              messages.map((m) => (
-                <div key={m.id} className={`msg msg-${m.sender}`}>
+
+              <div className="chat-log">
+                {debateMatch.arguments.length === 0 ? (
+                  <p className="chat-empty">
+                    Submit your Round 1 opening claim, evidence, and rebuttal below.
+                  </p>
+                ) : (
+                  debateMatch.arguments.map((a) => (
+                    <div key={a.id} className="arg-item">
+                      <span className={`side-badge side-${a.side}`}>
+                        {a.side.toUpperCase()} R{a.round_number}
+                      </span>{" "}
+                      <span>{a.body}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              {debateMatch.status === "completed" ? (
+                <div className="verdict-box">
                   <strong>
-                    {m.sender === "me"
-                      ? "You"
-                      : m.sender === "stranger"
-                        ? "Stranger"
-                        : "System"}
-                    :
-                  </strong>{" "}
-                  {m.text}
+                    {debateMatch.winner_side === "draw"
+                      ? "Draw"
+                      : debateMatch.you_won
+                        ? "Victory!"
+                        : "Defeat"}
+                    {" · "}PRO {debateMatch.pro_score ?? "-"} vs CON{" "}
+                    {debateMatch.con_score ?? "-"} (
+                    {debateMatch.your_points_delta >= 0 ? "+" : ""}
+                    {debateMatch.your_points_delta} pts)
+                  </strong>
+                  {debateMatch.judge_feedback.reasoning && (
+                    <p className="meta-small">{debateMatch.judge_feedback.reasoning}</p>
+                  )}
+                  <p className="coaching-note">
+                    <strong>Skill Coaching:</strong>{" "}
+                    {debateMatch.your_side === "pro"
+                      ? debateMatch.judge_feedback.feedback_pro
+                      : debateMatch.judge_feedback.feedback_con}
+                  </p>
+                  {debateMatch.challenge_next_level_unlocked ? (
+                    <button
+                      type="button"
+                      className="btn-accent"
+                      onClick={() => void handleChallengeNext()}
+                    >
+                      Challenge Next Level
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn-primary"
+                      onClick={() => void handleEnterDebate(false)}
+                    >
+                      Debate Again
+                    </button>
+                  )}
                 </div>
-              ))
-            )}
-          </div>
-          <form className="chat-form" onSubmit={(e) => void handleSendChat(e)}>
-            <input
-              className="field"
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              placeholder={
-                state.phase === "connected"
-                  ? "Type a message..."
-                  : "Spin to start chatting..."
-              }
-              disabled={state.phase !== "connected"}
-            />
-            <button
-              type="submit"
-              className="btn-primary"
-              disabled={state.phase !== "connected" || !draft.trim()}
-            >
-              Send
-            </button>
-          </form>
+              ) : (
+                <form className="debate-form" onSubmit={(e) => void handleSubmitArgument(e)}>
+                  <div className="row-inline">
+                    <select
+                      aria-label="Debate round"
+                      className="field"
+                      value={debateRound}
+                      onChange={(e) => setDebateRound(Number(e.target.value))}
+                    >
+                      <option value={1}>Round 1 · Opening</option>
+                      <option value={2}>Round 2 · Rebuttal</option>
+                      <option value={3}>Round 3 · Closing</option>
+                    </select>
+                  </div>
+                  <textarea
+                    className="field arg-textarea"
+                    rows={3}
+                    value={argumentDraft}
+                    onChange={(e) => setArgumentDraft(e.target.value)}
+                    placeholder="Present your claim, evidence, and counter-argument..."
+                    maxLength={2000}
+                  />
+                  <div className="action-row">
+                    <button
+                      type="submit"
+                      className="btn-primary"
+                      disabled={debateBusy || !argumentDraft.trim()}
+                    >
+                      Submit Argument
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-accent"
+                      disabled={debateBusy || debateMatch.arguments.length === 0}
+                      onClick={() => void handleJudgeDebate()}
+                    >
+                      Request AI Verdict
+                    </button>
+                    <button
+                      type="button"
+                      className="btn-danger"
+                      disabled={debateBusy}
+                      onClick={() => void handleConcedeDebate()}
+                    >
+                      Concede
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          ) : (
+            <>
+              <div className="chat-header">
+                <span>{appMode === "debate" ? "Debate Podium" : "Chat"}</span>
+                <span className="meta-small">
+                  Gate: {state.joinGateStatus} · {unblurred ? "Unblurred" : "Blurred"}
+                </span>
+              </div>
+              <div className="chat-log">
+                {messages.length === 0 ? (
+                  <p className="chat-empty">
+                    {appMode === "debate"
+                      ? "Pick a topic and click Enter Debate to sharpen your skills and climb the ladder."
+                      : state.statusMessage}
+                  </p>
+                ) : (
+                  messages.map((m) => (
+                    <div key={m.id} className={`msg msg-${m.sender}`}>
+                      <strong>
+                        {m.sender === "me"
+                          ? "You"
+                          : m.sender === "stranger"
+                            ? "Stranger"
+                            : "System"}
+                        :
+                      </strong>{" "}
+                      {m.text}
+                    </div>
+                  ))
+                )}
+              </div>
+              <form className="chat-form" onSubmit={(e) => void handleSendChat(e)}>
+                <input
+                  className="field"
+                  value={draft}
+                  onChange={(e) => setDraft(e.target.value)}
+                  placeholder={
+                    state.phase === "connected"
+                      ? "Type a message..."
+                      : "Spin to start chatting..."
+                  }
+                  disabled={state.phase !== "connected"}
+                />
+                <button
+                  type="submit"
+                  className="btn-primary"
+                  disabled={state.phase !== "connected" || !draft.trim()}
+                >
+                  Send
+                </button>
+              </form>
+            </>
+          )}
         </section>
       </main>
     </div>

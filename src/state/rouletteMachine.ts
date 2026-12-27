@@ -1,6 +1,8 @@
 import {
   ApiError,
   CallCenterClient,
+  DebateMatchInfo,
+  DebateProfile,
   JoinGateMode,
   JoinGateStatus,
   LiveKitTokenResponse,
@@ -93,6 +95,8 @@ export interface SpinResult {
   sessionToken: string;
   livekit?: LiveKitTokenResponse;
   sessionInfo?: SessionInfoResponse;
+  debateMatch?: DebateMatchInfo;
+  debateProfile?: DebateProfile;
 }
 
 function sleep(ms: number, signal?: AbortSignal): Promise<void> {
@@ -336,6 +340,128 @@ export async function runNextFlow(params: {
     timeoutMs: params.timeoutMs ?? 30_000,
     signal: params.signal,
   });
+}
+
+export async function runDebateSpinFlow(
+  opts: SpinOptions & { motion?: string; challengeHigher?: boolean }
+): Promise<SpinResult> {
+  let accessToken = opts.existingAccessToken ?? null;
+  let userId = opts.existingUserId ?? null;
+
+  if (!accessToken || !userId) {
+    opts.onProgress({
+      phase: "registering",
+      statusMessage: "Verifying 18+ debate profile...",
+    });
+    const reg = await opts.client.registerPublic({
+      deviceToken: opts.deviceToken,
+      displayName: opts.displayName,
+      ageVerified18: true,
+    });
+    accessToken = reg.access_token;
+    userId = reg.user_id;
+    opts.onProgress({ accessToken, userId });
+  }
+
+  const enq = await opts.client.enqueueDebate(accessToken, {
+    topics: opts.topics,
+    motion: opts.motion,
+    challengeHigher: opts.challengeHigher,
+  });
+
+  opts.onProgress({
+    sessionId: enq.session_id,
+    sessionToken: enq.session_token,
+    sessionState: enq.state,
+    joinGateMode: enq.join_gate_mode,
+    joinGateStatus: enq.join_gate_status,
+    peerBlurred: enq.peer_blurred,
+    videoOptIn: false,
+    videoEscalated: false,
+    roomName: null,
+  });
+
+  const spin = await clearGateAndPoll({
+    client: opts.client,
+    accessToken,
+    userId,
+    sessionId: enq.session_id,
+    sessionToken: enq.session_token,
+    joinGateMode: enq.join_gate_mode,
+    captureFrameB64: opts.captureFrameB64,
+    onProgress: opts.onProgress,
+    devAdminKey: opts.devAdminKey,
+    pollIntervalMs: opts.pollIntervalMs ?? 500,
+    timeoutMs: opts.timeoutMs ?? 30_000,
+    signal: opts.signal,
+  });
+
+  if (spin.outcome === "connected") {
+    const debateMatch = await opts.client.getDebateMatchBySession(
+      enq.session_token,
+      enq.session_id
+    );
+    return { ...spin, debateMatch, debateProfile: enq.profile };
+  }
+  return { ...spin, debateProfile: enq.profile };
+}
+
+export async function runChallengeNextFlow(params: {
+  client: CallCenterClient;
+  accessToken: string;
+  userId: string;
+  sessionToken: string;
+  matchId: string;
+  topics?: string[];
+  motion?: string;
+  captureFrameB64: () => Promise<string>;
+  onProgress: (patch: Partial<RouletteSnapshotState>) => void;
+  devAdminKey?: string;
+  pollIntervalMs?: number;
+  timeoutMs?: number;
+  signal?: AbortSignal;
+}): Promise<SpinResult> {
+  const nxt = await params.client.challengeNextLevel(
+    params.sessionToken,
+    params.matchId,
+    { topics: params.topics, motion: params.motion }
+  );
+
+  params.onProgress({
+    sessionId: nxt.new_session_id,
+    sessionToken: nxt.session_token,
+    sessionState: nxt.state,
+    joinGateMode: nxt.join_gate_mode,
+    joinGateStatus: nxt.join_gate_status,
+    peerBlurred: nxt.peer_blurred,
+    videoOptIn: false,
+    videoEscalated: false,
+    roomName: null,
+  });
+
+  const spin = await clearGateAndPoll({
+    client: params.client,
+    accessToken: params.accessToken,
+    userId: params.userId,
+    sessionId: nxt.new_session_id,
+    sessionToken: nxt.session_token,
+    joinGateMode: nxt.join_gate_mode,
+    captureFrameB64: params.captureFrameB64,
+    onProgress: params.onProgress,
+    devAdminKey: params.devAdminKey,
+    pollIntervalMs: params.pollIntervalMs ?? 500,
+    timeoutMs: params.timeoutMs ?? 30_000,
+    signal: params.signal,
+  });
+
+  if (spin.outcome === "connected") {
+    const debateMatch = await params.client.getDebateMatchBySession(
+      nxt.session_token,
+      nxt.new_session_id
+    );
+    return { ...spin, debateMatch, debateProfile: nxt.profile };
+  }
+  return { ...spin, debateProfile: nxt.profile };
 }
 
 export function classifyApiError(err: unknown): {
