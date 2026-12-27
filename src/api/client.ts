@@ -210,6 +210,90 @@ export interface ChallengeNextResponse {
   profile: DebateProfile;
 }
 
+export interface ChaperonedEnqueueResponse {
+  session_id: string;
+  session_token: string;
+  state: SessionState;
+  matching_mode: "curated_chaperoned";
+  initial_mode: "chat" | "audio" | "video";
+  join_gate_mode: JoinGateMode;
+  join_gate_status: JoinGateStatus;
+  peer_blurred: boolean;
+  topics: string[];
+  intent: string;
+}
+
+export interface LobbyCandidate {
+  session_id: string;
+  user_id: string;
+  display_name: string;
+  reputation_score: number;
+  strike_count: number;
+  topics: string[];
+  intent: string;
+  bio: string;
+  join_gate_status: JoinGateStatus;
+  ready_to_pair: boolean;
+  queued_at: string;
+}
+
+export interface ChaperonedMeetingSummary {
+  meeting_id: string;
+  room_name: string;
+  conversation_id: string | null;
+  session_a_id?: string;
+  session_b_id?: string;
+  user_a_id?: string;
+  user_b_id?: string;
+  user_a_display_name?: string;
+  user_b_display_name?: string;
+  peer_display_name?: string;
+  peer_user_id?: string;
+  chaperone_visible: boolean;
+  chaperone_display_name?: string;
+  chaperone_joined: boolean;
+  chaperone_speaking: boolean;
+  status: "active" | "paused" | "ended" | "terminated_by_chaperone";
+  intro_note: string;
+  end_reason: string | null;
+}
+
+export interface ConversationMember {
+  user_id: string;
+  display_name: string;
+  member_role: "participant" | "chaperone";
+}
+
+export interface PersistentMessage {
+  id: string;
+  conversation_id: string;
+  sender_user_id: string;
+  sender_role: "participant" | "chaperone" | "system";
+  sender_display_name: string;
+  message_type: "text" | "chaperone_notice" | "system";
+  body: string;
+  client_msg_id: string | null;
+  status: "sent" | "delivered" | "read";
+  flagged: boolean;
+  flagged_reason: string | null;
+  redacted: boolean;
+  created_at: string;
+}
+
+export interface ConversationSummary {
+  conversation_id: string;
+  kind: "direct" | "chaperoned";
+  title: string;
+  meeting_id: string | null;
+  chaperone_user_id: string | null;
+  chaperone_display_name: string | null;
+  unread_count: number;
+  members: ConversationMember[];
+  last_message: PersistentMessage | null;
+  last_message_at: string | null;
+  created_at: string;
+}
+
 export class ApiError extends Error {
   readonly status: number;
   readonly detail: string;
@@ -543,6 +627,264 @@ export class CallCenterClient {
           topics: params.topics ?? null,
           motion: params.motion || null,
         }),
+      }
+    );
+    return data;
+  }
+
+  // ---------- Human-Curated Matchmaking & Visible Digital Chaperone ----------
+
+  async enqueueChaperoned(
+    accessToken: string,
+    params: { topics?: string[]; intent?: string; bio?: string } = {}
+  ): Promise<ChaperonedEnqueueResponse> {
+    const { data } = await this.request<ChaperonedEnqueueResponse>(
+      "/v1/chaperoned/enqueue",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({
+          topics: params.topics ?? [],
+          intent: params.intent ?? "honest conversation",
+          bio: params.bio ?? "",
+        }),
+      }
+    );
+    return data;
+  }
+
+  async getChaperoneLobby(chaperoneToken: string): Promise<LobbyCandidate[]> {
+    const { data } = await this.request<{ candidates: LobbyCandidate[] }>(
+      "/v1/chaperone/lobby",
+      { headers: { Authorization: `Bearer ${chaperoneToken}` } }
+    );
+    return data.candidates;
+  }
+
+  async pairChaperoneCandidates(
+    chaperoneToken: string,
+    params: { sessionAId: string; sessionBId: string; introNote?: string }
+  ): Promise<ChaperonedMeetingSummary> {
+    const { data } = await this.request<ChaperonedMeetingSummary>(
+      "/v1/chaperone/pair",
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${chaperoneToken}`,
+        },
+        body: JSON.stringify({
+          session_a_id: params.sessionAId,
+          session_b_id: params.sessionBId,
+          intro_note:
+            params.introNote ||
+            "Welcome! Your matchmaker is visibly chaperoning this meeting to keep the conversation clean and honest.",
+        }),
+      }
+    );
+    return data;
+  }
+
+  async listChaperoneMeetings(
+    chaperoneToken: string
+  ): Promise<ChaperonedMeetingSummary[]> {
+    const { data } = await this.request<{ meetings: ChaperonedMeetingSummary[] }>(
+      "/v1/chaperone/meetings",
+      { headers: { Authorization: `Bearer ${chaperoneToken}` } }
+    );
+    return data.meetings;
+  }
+
+  async getChaperonedMeetingBySession(
+    sessionToken: string,
+    sessionId: string
+  ): Promise<ChaperonedMeetingSummary> {
+    const { data } = await this.request<ChaperonedMeetingSummary>(
+      `/v1/chaperoned/meetings/by-session/${sessionId}`,
+      { headers: { Authorization: `Bearer ${sessionToken}` } }
+    );
+    return data;
+  }
+
+  async mintChaperoneRoomToken(
+    chaperoneToken: string,
+    meetingId: string
+  ): Promise<{
+    livekit_url: string;
+    room_name: string;
+    token: string;
+    hidden: boolean;
+    chaperone_visible: boolean;
+    chaperone_speaking: boolean;
+  }> {
+    const { data } = await this.request<{
+      livekit_url: string;
+      room_name: string;
+      token: string;
+      hidden: boolean;
+      chaperone_visible: boolean;
+      chaperone_speaking: boolean;
+    }>(`/v1/chaperone/meetings/${meetingId}/token`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${chaperoneToken}` },
+    });
+    return data;
+  }
+
+  async chaperoneIntervene(
+    chaperoneToken: string,
+    meetingId: string,
+    params: {
+      action:
+        | "warn"
+        | "toggle_speak"
+        | "mute_participant"
+        | "unmute_participant"
+        | "terminate";
+      note?: string;
+      enabled?: boolean;
+      targetSessionId?: string;
+      applyStrike?: boolean;
+    }
+  ): Promise<{ meeting_id: string; action: string; note: string; room_deleted: boolean }> {
+    const { data } = await this.request<{
+      meeting_id: string;
+      action: string;
+      note: string;
+      room_deleted: boolean;
+    }>(`/v1/chaperone/meetings/${meetingId}/intervene`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${chaperoneToken}`,
+      },
+      body: JSON.stringify({
+        action: params.action,
+        note: params.note ?? "",
+        enabled: params.enabled ?? true,
+        target_session_id: params.targetSessionId ?? null,
+        apply_strike: params.applyStrike ?? false,
+      }),
+    });
+    return data;
+  }
+
+  async issueDevChaperoneToken(
+    adminKey: string,
+    tenantId = "00000000-0000-0000-0000-000000000001",
+    chaperoneId = "44444444-4444-4444-4444-444444444444"
+  ): Promise<{ chaperone_token: string; display_name: string; user_id: string }> {
+    const { data } = await this.request<{
+      chaperone_token: string;
+      display_name: string;
+      user_id: string;
+    }>(`/v1/tenants/${tenantId}/chaperones/${chaperoneId}/token`, {
+      method: "POST",
+      headers: { "X-Admin-API-Key": adminKey },
+    });
+    return data;
+  }
+
+  // ---------- Persistent SMS / WhatsApp-Style Messaging ----------
+
+  async createDirectConversation(
+    accessToken: string,
+    peerUserId: string
+  ): Promise<{ conversation_id: string; kind: "direct"; title: string; peer_display_name: string }> {
+    const { data } = await this.request<{
+      conversation_id: string;
+      kind: "direct";
+      title: string;
+      peer_display_name: string;
+    }>("/v1/conversations/direct", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({ peer_user_id: peerUserId }),
+    });
+    return data;
+  }
+
+  async listConversations(accessToken: string): Promise<ConversationSummary[]> {
+    const { data } = await this.request<{ conversations: ConversationSummary[] }>(
+      "/v1/conversations",
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    return data.conversations;
+  }
+
+  async listMessages(
+    accessToken: string,
+    conversationId: string,
+    limit = 100
+  ): Promise<PersistentMessage[]> {
+    const { data } = await this.request<{ messages: PersistentMessage[] }>(
+      `/v1/conversations/${conversationId}/messages?limit=${limit}`,
+      { headers: { Authorization: `Bearer ${accessToken}` } }
+    );
+    return data.messages;
+  }
+
+  async sendMessage(
+    accessToken: string,
+    conversationId: string,
+    body: string,
+    clientMsgId?: string
+  ): Promise<PersistentMessage> {
+    const { data } = await this.request<PersistentMessage>(
+      `/v1/conversations/${conversationId}/messages`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ body, client_msg_id: clientMsgId ?? null }),
+      }
+    );
+    return data;
+  }
+
+  async markConversationRead(
+    accessToken: string,
+    conversationId: string,
+    upToMessageId?: string
+  ): Promise<{ conversation_id: string; marked_read: number }> {
+    const { data } = await this.request<{ conversation_id: string; marked_read: number }>(
+      `/v1/conversations/${conversationId}/read`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${accessToken}`,
+        },
+        body: JSON.stringify({ up_to_message_id: upToMessageId ?? null }),
+      }
+    );
+    return data;
+  }
+
+  async moderateMessage(
+    chaperoneToken: string,
+    conversationId: string,
+    messageId: string,
+    reason: string,
+    redact = true
+  ): Promise<PersistentMessage> {
+    const { data } = await this.request<PersistentMessage>(
+      `/v1/conversations/${conversationId}/messages/${messageId}/moderate`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${chaperoneToken}`,
+        },
+        body: JSON.stringify({ reason, redact }),
       }
     );
     return data;

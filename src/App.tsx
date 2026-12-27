@@ -9,6 +9,8 @@ import {
 } from "./api/client";
 import { ChatMessage, LiveKitRoomSession } from "./media/livekitRoom";
 import { captureJoinGateSnapshot } from "./media/snapshot";
+import { ChaperonePanel } from "./components/ChaperonePanel";
+import { MessagesPanel } from "./components/MessagesPanel";
 import {
   classifyApiError,
   INITIAL_ROULETTE_STATE,
@@ -50,8 +52,10 @@ export function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [draft, setDraft] = useState<string>("");
 
-  // Ranked Debate Arena state
-  const [appMode, setAppMode] = useState<"roulette" | "debate">("roulette");
+  // App mode switcher: Random Roulette | Debate Arena | Chaperoned | Messages
+  const [appMode, setAppMode] = useState<"roulette" | "debate" | "chaperoned" | "messages">("roulette");
+  const [selectedConversationId, setSelectedConversationId] = useState<string | null>(null);
+  const [messagingTokenOverride, setMessagingTokenOverride] = useState<string | null>(null);
   const [debateTopic, setDebateTopic] = useState<string>("technology");
   const [customMotion, setCustomMotion] = useState<string>("");
   const [debateProfile, setDebateProfile] = useState<DebateProfile | null>(null);
@@ -174,6 +178,31 @@ export function App() {
     const snap = await captureJoinGateSnapshot(localVideoRef.current);
     return snap.frameB64;
   }, []);
+
+  const ensureRegistered = useCallback(async (): Promise<{
+    accessToken: string;
+    userId: string;
+  }> => {
+    if (state.accessToken && state.userId) {
+      return { accessToken: state.accessToken, userId: state.userId };
+    }
+    const reg = await client.registerPublic({
+      deviceToken: getOrCreateDeviceToken(),
+      displayName: displayName.trim() || "Guest",
+      ageVerified18: true,
+    });
+    patchState({ accessToken: reg.access_token, userId: reg.user_id });
+    return { accessToken: reg.access_token, userId: reg.user_id };
+  }, [client, displayName, patchState, state.accessToken, state.userId]);
+
+  const handleOpenConversation = useCallback(
+    (conversationId: string, tokenOverride?: string) => {
+      setSelectedConversationId(conversationId);
+      setMessagingTokenOverride(tokenOverride ?? null);
+      setAppMode("messages");
+    },
+    []
+  );
 
   const handleSpin = useCallback(async () => {
     abortRef.current?.abort();
@@ -677,7 +706,15 @@ export function App() {
     <div className="app-shell">
       <header className="top-bar">
         <div className="brand">
-          <strong>{appMode === "debate" ? "Debate Arena" : "Roulette"}</strong>
+          <strong>
+            {appMode === "debate"
+              ? "Debate Arena"
+              : appMode === "chaperoned"
+                ? "Chaperoned Matchmaking"
+                : appMode === "messages"
+                  ? "Messages"
+                  : "Roulette"}
+          </strong>
           <span className={`pill pill-${state.phase}`}>{state.phase}</span>
           <div className="mode-switch" role="tablist" aria-label="App mode">
             <button
@@ -700,6 +737,27 @@ export function App() {
               }}
             >
               Debate Arena
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={appMode === "chaperoned"}
+              className={appMode === "chaperoned" ? "tab-btn active" : "tab-btn"}
+              onClick={() => setAppMode("chaperoned")}
+            >
+              Chaperoned
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={appMode === "messages"}
+              className={appMode === "messages" ? "tab-btn active" : "tab-btn"}
+              onClick={() => {
+                setMessagingTokenOverride(null);
+                setAppMode("messages");
+              }}
+            >
+              Messages
             </button>
           </div>
         </div>
@@ -791,6 +849,29 @@ export function App() {
         </aside>
       )}
 
+      {appMode === "chaperoned" ? (
+        <ChaperonePanel
+          client={client}
+          accessToken={state.accessToken}
+          devAdminKey={devAdminKey}
+          ensureRegistered={ensureRegistered}
+          captureFrameB64={captureFrameB64}
+          onOpenConversation={handleOpenConversation}
+          onConnectRoom={async (url, tok) => {
+            await attachLiveKit(url, tok, false);
+          }}
+        />
+      ) : appMode === "messages" ? (
+        <MessagesPanel
+          client={client}
+          apiBase={apiBase}
+          accessToken={state.accessToken}
+          userId={state.userId}
+          initialConversationId={selectedConversationId}
+          tokenOverride={messagingTokenOverride}
+          ensureRegistered={ensureRegistered}
+        />
+      ) : (
       <main className="main-grid">
         <section className="stage-panel">
           <div className={`video-stage ${unblurred ? "unblurred" : "blurred"}`}>
@@ -1133,6 +1214,7 @@ export function App() {
           )}
         </section>
       </main>
+      )}
     </div>
   );
 }
